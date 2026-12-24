@@ -11,6 +11,8 @@
 
 **2부: 실제 운영.** 보안 버전을 Ubuntu 서버에 올려 몇 주 동안 운영하면서 장기 운영·로그 수집과 장애 복구·계정 권한 관리·백업 복구 시험·패치와 취약점 조치·가용성과 장애 대응 기록을 남긴다. Ansible 플레이북, 백업·복구 시험·가용성 점검 스크립트, 장애 훈련 6개, 기록 템플릿은 [`ops/`](ops/README.md)에 있다.
 
+**앞으로:** Kubernetes 이전, 네트워크 정책, 공급망 서명, 공격 시뮬레이션, 런타임 탐지·대응, 클라우드 확장 계획은 [`ROADMAP.md`](ROADMAP.md)에 있다.
+
 ## 구성
 
 ```
@@ -26,6 +28,7 @@ scan/run-scans.ps1    설치된 스캐너를 모두 돌리고 보고서 저장
 .github/workflows/    CI: fmt/validate → Checkov → Hadolint → Trivy(config·image) → Gitleaks
 docs/GUIDE.md         실습 교재
 ops/                  2부: Linux 서버 운영 (Ansible, 백업·복구 시험, 가용성 점검, 장애 훈련, 기록 템플릿)
+ROADMAP.md            고도화 계획 (K8s, 네트워크 보안, 공급망, 공격·탐지·대응, 클라우드)
 ```
 
 ## 아키텍처
