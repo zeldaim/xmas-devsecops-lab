@@ -1,0 +1,61 @@
+name: devsecops-scan
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [insecure, secure]
+    # The insecure variant exists to produce findings: it is reported but never blocks the pipeline.
+    continue-on-error: ${{ matrix.variant == 'insecure' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Terraform fmt and validate
+        uses: hashicorp/setup-terraform@v3
+      - run: |
+          cd terraform/${{ matrix.variant }}
+          terraform fmt -check -diff
+          terraform init -backend=false -input=false
+          terraform validate
+
+      - name: Checkov (Terraform + Dockerfile)
+        run: |
+          pip install --quiet checkov
+          checkov -d terraform/${{ matrix.variant }} --framework terraform --compact
+          checkov -f docker/Dockerfile.${{ matrix.variant }} --framework dockerfile --compact
+
+      - name: Hadolint (Dockerfile lint)
+        run: docker run --rm -i hadolint/hadolint < docker/Dockerfile.${{ matrix.variant }}
+
+      - name: Trivy (misconfiguration)
+        run: |
+          docker run --rm -v "$PWD:/src" aquasec/trivy:latest config \
+            --exit-code 1 --severity HIGH,CRITICAL /src/terraform/${{ matrix.variant }}
+          docker run --rm -v "$PWD:/src" aquasec/trivy:latest config \
+            --exit-code 1 --severity HIGH,CRITICAL /src/docker/Dockerfile.${{ matrix.variant }}
+
+      - name: Build image and scan for vulnerabilities (Trivy)
+        run: |
+          docker build -f docker/Dockerfile.${{ matrix.variant }} -t santa-workshop-api:${{ matrix.variant }} app
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image \
+            --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed santa-workshop-api:${{ matrix.variant }}
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Gitleaks (secrets in history)
+        # .gitleaks.toml allow-lists the fake lab password in the insecure files only.
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest git /repo --config /repo/.gitleaks.toml --redact

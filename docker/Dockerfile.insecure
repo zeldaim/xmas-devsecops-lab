@@ -1,0 +1,21 @@
+# INTENTIONALLY INSECURE - for the lab only. See docs/GUIDE.md for every finding.
+# [D1] Floating "latest" tag: the base image changes under you, builds are not reproducible.
+FROM python:latest
+
+# [D2] Hardcoded secret baked into the image layer (visible with `docker history`).
+ENV DB_PASSWORD=NorthPole2026!
+ENV FLASK_DEBUG=1
+
+# [D3] Copies the whole build context (could include .git, .env, keys).
+COPY . /app
+WORKDIR /app
+
+# [D4] No version pinning for extra tools, apt cache left in the image.
+RUN apt-get update && apt-get install -y curl vim
+RUN pip install -r requirements.txt
+
+# [D5] No USER instruction -> the process runs as root.
+# [D6] Flask development server with debug mode (interactive debugger = remote code execution).
+# [D7] No HEALTHCHECK.
+EXPOSE 5000
+CMD ["python", "app.py"]

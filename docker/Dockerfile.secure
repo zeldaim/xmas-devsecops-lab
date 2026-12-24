@@ -1,0 +1,37 @@
+# Hardened image for the Gift Wishlist API.
+# [D1 fix] Pin an exact version. In CI, pin the digest too: python:3.12.8-slim@sha256:<digest>
+ARG PYTHON_IMAGE=python:3.12.8-slim-bookworm
+
+# ---- build stage: install dependencies into a virtualenv ----
+FROM ${PYTHON_IMAGE} AS build
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+RUN python -m venv /venv
+COPY requirements.txt /tmp/requirements.txt
+RUN /venv/bin/pip install -r /tmp/requirements.txt
+
+# ---- runtime stage: only the venv and the app code ----
+FROM ${PYTHON_IMAGE}
+LABEL org.opencontainers.image.title="santa-workshop-api" \
+      org.opencontainers.image.description="Gift Wishlist API (hardened)"
+
+# [D5 fix] Dedicated unprivileged user with a fixed UID/GID (matches Terraform `user`).
+RUN groupadd --system --gid 10001 elf \
+ && useradd --system --uid 10001 --gid elf --no-create-home --shell /usr/sbin/nologin elf
+
+COPY --from=build /venv /venv
+# [D3 fix] Copy only what the app needs.
+COPY --chown=root:root app.py /app/app.py
+WORKDIR /app
+
+ENV PATH=/venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# [D2 fix] No secrets in the image. The password arrives at runtime as a read-only file (DB_PASSWORD_FILE).
+
+USER 10001:10001
+EXPOSE 8000
+
+# [D7 fix] Health check without extra tools (curl is not installed).
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).status == 200 else 1)"]
+
+# [D6 fix] Production WSGI server, no debugger. /tmp is a tmpfs because the root FS is read-only.
+CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "--worker-tmp-dir", "/tmp", "--access-logfile", "-", "app:app"]

@@ -1,0 +1,6 @@
+**/.git
+**/.terraform
+**/*.tfstate*
+**/.secrets
+**/__pycache__
+**/.env

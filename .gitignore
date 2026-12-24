@@ -1,0 +1,21 @@
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfplan
+override.tf
+override.tf.json
+*_override.tf
+
+# Generated secrets (secure variant)
+**/.secrets/
+
+# Scan reports
+scan/reports/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+

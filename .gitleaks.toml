@@ -1,0 +1,11 @@
+# Use the default rules, but ignore the fake password that the insecure variant contains on purpose.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Lab-only fake credentials in the intentionally insecure variant"
+paths = [
+  '''terraform/insecure/.*''',
+  '''docker/Dockerfile\.insecure''',
+  '''docs/.*''',
+]
