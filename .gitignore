@@ -19,3 +19,6 @@ __pycache__/
 *.pyc
 .venv/
 
+
+# Ansible inventory (real host addresses)
+ops/ansible/inventory.ini

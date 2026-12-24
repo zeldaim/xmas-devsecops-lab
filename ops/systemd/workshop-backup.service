@@ -1,0 +1,11 @@
+[Unit]
+Description=Workshop backup (pg_dump + config -> restic)
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+Environment=LAB_DIR=/srv/xmas-devsecops-lab
+ExecStart=/opt/workshop-ops/backup.sh
+Nice=10
+IOSchedulingClass=idle

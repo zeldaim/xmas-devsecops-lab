@@ -1,0 +1,6 @@
+[Unit]
+Description=Workshop availability probe
+
+[Service]
+Type=oneshot
+ExecStart=/opt/workshop-ops/health-check.sh

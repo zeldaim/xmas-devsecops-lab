@@ -1,0 +1,16 @@
+# Edit before the first run. Public keys only - never put private keys or passwords here.
+ops_users:
+  - name: yhc
+    comment: "Operator (admin)"
+    groups: [ops-admin]
+    state: present          # present | disabled  (disabled = offboarded: locked, expired, nologin)
+    ssh_key: "ssh-ed25519 AAAA...replace-with-your-public-key yhc@laptop"
+  - name: elf-viewer
+    comment: "Read-only on-call (example)"
+    groups: [ops-viewer]
+    state: present
+    ssh_key: "ssh-ed25519 AAAA...replace-with-a-second-test-key elf@test"
+
+# restic repository: a second disk (/mnt/backup/restic), an SFTP host, or S3 (s3:s3.amazonaws.com/<bucket>/workshop).
+# Put the repository password in /etc/workshop-restic.pass (mode 0600) on the host yourself.
+restic_repository: /mnt/backup/restic

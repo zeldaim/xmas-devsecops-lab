@@ -1,0 +1,273 @@
+# Baseline hardening and operations setup for the workshop host (Ubuntu 24.04 LTS).
+# Run from a control machine:
+#   ansible-galaxy collection install -r ops/ansible/requirements.yml
+#   ansible-playbook -i ops/ansible/inventory.ini ops/ansible/site.yml
+#
+# Every task maps to an operations requirement (see ops/README.md):
+#   [ACC] accounts & privileges  [LOG] log collection  [PAT] patching
+#   [BAK] backup                 [AVL] availability     [SEC] general hardening
+- name: Workshop host baseline
+  hosts: workshop
+  become: true
+  vars_files:
+    - vars.yml
+
+  handlers:
+    - name: Restart sshd
+      ansible.builtin.service:
+        name: ssh
+        state: restarted
+
+    - name: Restart journald
+      ansible.builtin.service:
+        name: systemd-journald
+        state: restarted
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Load audit rules
+      ansible.builtin.command: augenrules --load
+      changed_when: true
+
+    - name: Restart docker
+      ansible.builtin.service:
+        name: docker
+        state: restarted
+
+  pre_tasks:
+    - name: "Safety: the connecting user must be an ops-admin, or the SSH hardening below locks you out"
+      ansible.builtin.assert:
+        that:
+          - ops_users | selectattr('name', 'equalto', ansible_user) | selectattr('state', 'equalto', 'present') | list | length == 1
+          - "'ops-admin' in (ops_users | selectattr('name', 'equalto', ansible_user) | first).groups"
+        fail_msg: "Add ansible_user ({{ ansible_user }}) to ops_users with state=present and groups containing ops-admin."
+
+  tasks:
+    # ------------------------------------------------------------------ [PAT]
+    - name: "[PAT] Install base and security packages"
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - unattended-upgrades
+          - apt-listchanges
+          - auditd
+          - fail2ban
+          - ufw
+          - chrony
+          - restic
+          - lynis
+          - jq
+          - curl
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: "[PAT] HashiCorp apt signing key (for Terraform)"
+      ansible.builtin.get_url:
+        url: https://apt.releases.hashicorp.com/gpg
+        dest: /etc/apt/keyrings/hashicorp.asc
+        mode: "0644"
+
+    - name: "[PAT] HashiCorp apt repository"
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/etc/apt/keyrings/hashicorp.asc] https://apt.releases.hashicorp.com {{ ansible_distribution_release }} main"
+        filename: hashicorp
+        state: present
+
+    - name: "[PAT] Install Terraform"
+      ansible.builtin.apt:
+        name: terraform
+        state: present
+        update_cache: true
+
+    - name: "[PAT] Enable automatic security updates"
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        mode: "0644"
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+          APT::Periodic::AutocleanInterval "7";
+
+    - name: "[PAT] Do not reboot automatically (reboots are planned and recorded in ops/patching)"
+      ansible.builtin.lineinfile:
+        path: /etc/apt/apt.conf.d/50unattended-upgrades
+        regexp: '^//?\s*Unattended-Upgrade::Automatic-Reboot "'
+        line: 'Unattended-Upgrade::Automatic-Reboot "false";'
+
+    # ------------------------------------------------------------------ [ACC]
+    - name: "[ACC] Create role groups"
+      ansible.builtin.group:
+        name: "{{ item }}"
+        state: present
+      loop: [ops-admin, ops-viewer]
+
+    - name: "[ACC] Create named user accounts (no shared accounts)"
+      ansible.builtin.user:
+        name: "{{ item.name }}"
+        comment: "{{ item.comment }}"
+        groups: "{{ item.groups }}"
+        append: true
+        shell: /bin/bash
+        password_lock: true          # key-only login
+        state: present               # offboarded users are locked below, not deleted (keeps audit trail)
+      loop: "{{ ops_users }}"
+
+    - name: "[ACC] Install each user's SSH public key"
+      ansible.posix.authorized_key:
+        user: "{{ item.name }}"
+        key: "{{ item.ssh_key }}"
+        exclusive: true
+      loop: "{{ ops_users | selectattr('state', 'equalto', 'present') | list }}"
+
+    - name: "[ACC] Disabled (offboarded) users: lock and expire the account"
+      ansible.builtin.user:
+        name: "{{ item.name }}"
+        password_lock: true
+        expires: 1
+        shell: /usr/sbin/nologin
+      loop: "{{ ops_users | selectattr('state', 'equalto', 'disabled') | list }}"
+
+    - name: "[ACC] ops-admin: full sudo; ops-viewer: read-only diagnostics only"
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/10-ops-roles
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+        content: |
+          %ops-admin  ALL=(ALL:ALL) ALL
+          %ops-viewer ALL=(root) NOPASSWD: /usr/bin/journalctl, /usr/bin/docker ps, /usr/bin/docker logs *, /usr/bin/systemctl status *
+
+    # ------------------------------------------------------------------ [SEC]
+    - name: "[SEC] SSH hardening"
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/10-hardening.conf
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+        content: |
+          PermitRootLogin no
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PubkeyAuthentication yes
+          MaxAuthTries 3
+          LoginGraceTime 30
+          AllowGroups ops-admin ops-viewer
+          X11Forwarding no
+      notify: Restart sshd
+
+    - name: "[SEC] Firewall: deny inbound by default, allow SSH"
+      community.general.ufw:
+        rule: allow
+        port: "22"
+        proto: tcp
+
+    # The workshop proxy stays bound to 127.0.0.1 (Terraform). Do NOT rely on ufw for published
+    # Docker ports: Docker inserts its own iptables rules ahead of ufw, so a port published on
+    # 0.0.0.0 is reachable even when ufw "denies" it. See ops/README.md.
+
+    - name: "[SEC] Enable firewall"
+      community.general.ufw:
+        state: enabled
+        policy: deny
+        direction: incoming
+
+    - name: "[SEC] fail2ban for sshd"
+      ansible.builtin.copy:
+        dest: /etc/fail2ban/jail.d/sshd.local
+        mode: "0644"
+        content: |
+          [sshd]
+          enabled = true
+          maxretry = 5
+          findtime = 10m
+          bantime = 1h
+
+    - name: "[SEC] auditd rules for privileged actions"
+      ansible.builtin.copy:
+        dest: /etc/audit/rules.d/50-ops.rules
+        mode: "0640"
+        content: |
+          -w /etc/sudoers -p wa -k sudoers
+          -w /etc/sudoers.d/ -p wa -k sudoers
+          -w /etc/passwd -p wa -k identity
+          -w /etc/group -p wa -k identity
+          -w /etc/ssh/sshd_config.d/ -p wa -k sshd
+          -w /usr/bin/docker -p x -k docker
+      notify: Load audit rules
+
+    # ------------------------------------------------------------------ [LOG]
+    - name: "[LOG] Persistent journald with size cap"
+      ansible.builtin.copy:
+        dest: /etc/systemd/journald.conf.d/10-ops.conf
+        mode: "0644"
+        content: |
+          [Journal]
+          Storage=persistent
+          SystemMaxUse=1G
+          MaxRetentionSec=90day
+      notify: Restart journald
+
+    - name: "[LOG] Docker logs: local driver with rotation"
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        mode: "0644"
+        content: |
+          {
+            "log-driver": "local",
+            "log-opts": { "max-size": "20m", "max-file": "5" },
+            "live-restore": true
+          }
+      notify: Restart docker
+
+    # ------------------------------------------------------------------ [BAK]
+    - name: "[BAK] Ops scripts directory"
+      ansible.builtin.file:
+        path: /opt/workshop-ops
+        state: directory
+        mode: "0750"
+
+    - name: "[BAK][AVL] Install ops scripts"
+      ansible.builtin.copy:
+        src: "../scripts/{{ item }}"
+        dest: "/opt/workshop-ops/{{ item }}"
+        mode: "0750"
+      loop: [backup.sh, restore-test.sh, collect-evidence.sh, health-check.sh]
+
+    - name: "[BAK] restic settings (repository and password file are host-local secrets)"
+      ansible.builtin.copy:
+        dest: /etc/workshop-backup.env
+        mode: "0600"
+        content: |
+          RESTIC_REPOSITORY={{ restic_repository }}
+          RESTIC_PASSWORD_FILE=/etc/workshop-restic.pass
+          BACKUP_KEEP_DAILY=7
+          BACKUP_KEEP_WEEKLY=4
+          BACKUP_KEEP_MONTHLY=3
+
+    - name: "[BAK][AVL] Install systemd units and timers"
+      ansible.builtin.copy:
+        src: "../systemd/{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        mode: "0644"
+      loop:
+        - workshop-backup.service
+        - workshop-backup.timer
+        - workshop-health.service
+        - workshop-health.timer
+      notify: Reload systemd
+
+    - name: "[BAK][AVL] Enable timers"
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop: [workshop-backup.timer, workshop-health.timer]
+
+    - name: "[SEC] Services enabled"
+      ansible.builtin.service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop: [docker, auditd, fail2ban, chrony, unattended-upgrades]
