@@ -35,15 +35,15 @@ resource "random_password" "db" {
 }
 
 resource "local_sensitive_file" "db_password" {
-  content         = random_password.db.result
-  filename        = "${path.module}/.secrets/db_password"
+  content  = random_password.db.result
+  filename = "${path.module}/.secrets/db_password"
   # 0444 so the non-root API user (UID 10001) can read the bind-mounted file on Linux hosts.
   # The .secrets directory itself is gitignored and should stay on the local machine only.
   file_permission = "0444"
 }
 
 locals {
-  secret_dir   = abspath("${path.module}/.secrets")
+  secret_dir = abspath("${path.module}/.secrets")
   common_labels = {
     project = "santa-secure-workshop"
     variant = "secure"
