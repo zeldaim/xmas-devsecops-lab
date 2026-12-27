@@ -1,16 +1,16 @@
 # Hardened image for the Gift Wishlist API.
-# [D1 fix] Pin an exact version. In CI, pin the digest too: python:3.12.8-slim@sha256:<digest>
-ARG PYTHON_IMAGE=python:3.12.8-slim-bookworm
+# [D1 fix] Pin an exact version and its digest, written out in each FROM.
+# (Not via ARG: scanners such as Checkov cannot resolve ARG in FROM and report it as an unpinned "latest" image.)
 
 # ---- build stage: install dependencies into a virtualenv ----
-FROM ${PYTHON_IMAGE} AS build
+FROM python:3.12.16-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2 AS build
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 RUN python -m venv /venv
 COPY requirements.txt /tmp/requirements.txt
 RUN /venv/bin/pip install -r /tmp/requirements.txt
 
 # ---- runtime stage: only the venv and the app code ----
-FROM ${PYTHON_IMAGE}
+FROM python:3.12.16-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 LABEL org.opencontainers.image.title="santa-workshop-api" \
       org.opencontainers.image.description="Gift Wishlist API (hardened)"
 
